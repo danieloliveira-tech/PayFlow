@@ -4,7 +4,7 @@ WITH categorized AS (
             WHEN transaction_amount <= 0 THEN 'INVALID_AMOUNT'
             WHEN transaction_id IS NULL THEN 'NULL_TRANSACTION_ID'
             WHEN customer_id IS NULL THEN 'NULL_CUSTOMER_ID'
-            WHEN LOWER(TRIM(transaction_status)) = 'unknown' THEN 'TRANSACTION_STATUS_INVALID'
+            WHEN transaction_status IS NULL OR LOWER(TRIM(transaction_status)) NOT IN ('approved', 'declined', 'pending', 'refunded')  THEN 'TRANSACTION_STATUS_INVALID'
             ELSE NULL
         END AS rejection_reason,
         source_file,

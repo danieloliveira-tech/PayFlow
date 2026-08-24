@@ -15,6 +15,7 @@ DATA_INCOMING_DIR = PROJECT_ROOT / "data" / "incoming"
 
 GENERATOR_SCRIPT = PROJECT_ROOT / "generator" / "generate.py"
 INGESTION_SCRIPT = PROJECT_ROOT / "ingestion" / "ingestion.py"
+SILVER_SCRIPT = PROJECT_ROOT / "transformation" / "load_silver.py"
 ANALYTICS_SCRIPT = PROJECT_ROOT / "analytics" / "run_analysis.py"
 AI_ANALYZER_SCRIPT = PROJECT_ROOT / "ai_assistant" / "quarantine_analyzer.py"
 AI_TEXT_TO_SQL_SCRIPT = PROJECT_ROOT / "ai_assistant" / "gold_text_to_sql.py"
@@ -33,7 +34,6 @@ STRUCTURE_SQL_FILES = [
     "10_create_ai_readonly_role.sql",
 ]
 
-SILVER_LOAD_SQL = "05_CTE_insert_silver_tables.sql"
 GOLD_LOAD_SQL = "09_load_gold.sql"
 
 load_dotenv(PROJECT_ROOT / ".env")
@@ -207,7 +207,16 @@ def run_ingestion():
 
 def load_silver():
     print_step("5/8 - Transformação incremental: Bronze -> Silver")
-    execute_sql_file(SILVER_LOAD_SQL)
+
+    if not SILVER_SCRIPT.exists():
+        raise FileNotFoundError(
+            f"Script da Silver não encontrado: {SILVER_SCRIPT}"
+        )
+
+    run_command(
+        [sys.executable, str(SILVER_SCRIPT)],
+        cwd=PROJECT_ROOT,
+    )
 
 
 def load_gold():

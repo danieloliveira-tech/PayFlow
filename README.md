@@ -183,19 +183,13 @@ Os números são consistentes com os **69.718 registros físicos** armazenados n
 
 ### Incrementalidade da Silver
 
-A transformação Silver também é incremental por arquivo.
+A transformação Silver também é incremental por arquivo e adota uma arquitetura híbrida (**Python + SQL**) dentro de uma única transação no PostgreSQL:
 
-A tabela:
+1. `transformation/load_silver.py` identifica os arquivos pendentes por diferença de conjuntos (`set`) com `pipeline.silver_processed_files` e carrega `silver.state_region` em um dicionário (`dict`).
+2. `transformation/validator.py` valida linha a linha os domínios permitidos (`transaction_status`, `customer_status`, `merchant_status`, `payment_method_type`, `merchant_category`) usando conjuntos (`set`), normaliza textos e e-mails, resolve regiões via `dict` e define eventuais motivos de rejeição.
+3. Registros inválidos são gravados em `silver.rejected_transactions`, enquanto os registros normalizados alimentam a tabela temporária `current_silver_batch` para que `sql/05_CTE_insert_silver_tables.sql` execute a deduplicação com CTEs e Window Functions (`ROW_NUMBER`) e a carga final com `ON CONFLICT DO NOTHING`.
 
-```text
-pipeline.silver_processed_files
-```
-
-registra os arquivos da Bronze já transformados.
-
-O processo cria um batch temporário apenas com registros de arquivos ainda não processados e executa toda a transformação dentro de uma única transação.
-
-O arquivo só é marcado como processado ao final da transformação.
+O arquivo só é marcado como processado em `pipeline.silver_processed_files` ao final da transação.
 
 ---
 
@@ -428,6 +422,11 @@ payflow/
 ├── ingestion/
 │   └── ...
 │
+├── transformation/
+│   ├── __init__.py
+│   ├── validator.py
+│   └── load_silver.py
+│
 ├── sql/
 │   ├── ...
 │   └── 10_create_ai_readonly_role.sql
@@ -643,6 +642,7 @@ Algumas decisões foram tomadas deliberadamente para manter o projeto simples, c
 - Bronze e Silver possuem controle explícito de arquivos processados;
 - a Gold usa o próprio grão da fato para identificar novas transações;
 - a Silver utiliza modelagem relacional normalizada;
+- a validação estrutural na ingestão e a checagem de domínios linha a linha na Silver usam conjuntos (`set`) e dicionários (`dict`) em Python, enquanto deduplicação (`ROW_NUMBER`) e integridade relacional (`ON CONFLICT`) permanecem no SQL;
 - a Gold utiliza modelagem dimensional voltada a consumo analítico;
 - agregações analíticas são executadas no PostgreSQL, evitando mover dados desnecessariamente para Python — inclusive na geração do dossiê enviado à LLM;
 - credenciais são separadas do código por variáveis de ambiente (separando a role de permissão `gold_readonly` em SQL das senhas no `.env`);

@@ -9,7 +9,7 @@ Sua tarefa é ler um dossiê técnico consolidado a partir do PostgreSQL (camada
    - `INVALID_AMOUNT`: `transaction_amount <= 0`.
    - `NULL_TRANSACTION_ID`: `transaction_id` nulo (impossibilita identificação única da transação).
    - `NULL_CUSTOMER_ID`: `customer_id` nulo (impossibilita vínculo com `silver.customers`).
-   - `TRANSACTION_STATUS_INVALID`: `transaction_status = 'unknown'` (fora do domínio esperado: `approved`, `declined`, `pending`, `refunded`).
+   - `TRANSACTION_STATUS_INVALID`: `transaction_status fora do domínio esperado ('approved', 'declined', 'pending', 'refunded'), como 'unknown'.).
 4. Correções Silenciosas aplicadas na Silver (não geram rejeição, mas indicam sujeira na origem):
    - `case_whitespace`: espaços extras ou caixa incorreta em campos textuais (tratados via `TRIM`, `LOWER`, `UPPER`, `INITCAP`).
    - `email_format`: e-mail com espaços ou letras maiúsculas (tratado via `LOWER(TRIM(...))`).
