@@ -40,7 +40,7 @@ AI Assistant (Gemini / leitura agregada e usuário read-only na Gold)
 O pipeline foi construído para que cada camada tenha uma responsabilidade clara:
 
 - **Bronze:** preserva o dado recebido, incluindo inconsistências de qualidade.
-- **Silver:** limpa, valida, rejeita registros inválidos e organiza os dados em um modelo relacional normalizado.
+- **Silver:** limpa, valida, rejeita registros inválidos e organiza os dados em um modelo relacional normalizado (Python + SQL).
 - **Gold:** reorganiza os dados de acordo com necessidades analíticas, utilizando um modelo dimensional.
 - **Analytics:** executa consultas agregadas diretamente no PostgreSQL e utiliza Python apenas para consumo e visualização.
 - **AI Assistant:** adiciona uma camada opcional de IA Generativa para gerar pareceres técnicos sobre a qualidade dos dados da quarentena (Bronze → Silver) e responder perguntas analíticas sobre o modelo dimensional (Gold) usando acesso restrito somente-leitura.
