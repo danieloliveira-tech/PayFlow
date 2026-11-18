@@ -1,4 +1,6 @@
-/payflow_generator/output/
-/payflow_generator/__pycache__/
+/generator/__pycache__/
 *.jsonl
+/data/incoming/
 .env
+.venv/
+venv/
