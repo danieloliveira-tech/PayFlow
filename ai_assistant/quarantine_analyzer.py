@@ -1,13 +1,21 @@
 import argparse
 import os
+from datetime import datetime
 from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
 
+try:
+    from llm_client import generate_text
+except ImportError:
+    from ai_assistant.llm_client import generate_text
+
 
 BASE_DIR = Path(__file__).resolve().parent
 QUERIES_DIR = BASE_DIR / "queries"
+PROMPTS_DIR = BASE_DIR / "prompts"
+OUTPUTS_DIR = BASE_DIR / "outputs"
 PROJECT_ROOT = BASE_DIR.parent
 
 load_dotenv(PROJECT_ROOT / ".env")
@@ -25,6 +33,22 @@ def get_connection():
 
 def load_query(filename):
     return (QUERIES_DIR / filename).read_text(encoding="utf-8")
+
+
+def load_prompt(filename):
+    return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
+
+
+def save_report(report_text, model_name):
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    header = (
+        "# Relatório de Qualidade de Dados — Quarentena PayFlow\n\n"
+        f"> Gerado automaticamente em **{generated_at}** | Modelo: **`{model_name}`**\n\n"
+    )
+    output_path = OUTPUTS_DIR / "quarantine_report.md"
+    output_path.write_text(header + report_text.strip() + "\n", encoding="utf-8")
+    return output_path
 
 
 def execute_query(conn, filename):
@@ -247,10 +271,11 @@ def main():
         print(dossier)
         return
 
-    print(
-        "A chamada ao Gemini será conectada na Etapa 3 (llm_client.py).\n"
-        "Por enquanto, execute com --dry-run para validar o dossiê."
-    )
+    print("Enviando dossiê para o Gemini...")
+    system_prompt = load_prompt("quarantine_system.txt")
+    result = generate_text(system_prompt, dossier)
+    output_path = save_report(result["text"], result["model"])
+    print(f"Relatório gerado com sucesso em: {output_path}")
 
 
 if __name__ == "__main__":
