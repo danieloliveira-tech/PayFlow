@@ -1,0 +1,63 @@
+=== ESQUEMA DIMENSIONAL (CAMADA GOLD - POSTGRESQL) ===
+Você tem acesso SOMENTE de leitura ao schema `gold`.
+Todas as tabelas DEVEM ser referenciadas com o prefixo `gold.` (ex.: `gold.fact_transaction`).
+
+1. Tabela Fato: `gold.fact_transaction`
+   Grão: 1 linha representa 1 transação válida da camada Silver.
+   Colunas:
+   - `transaction_pk` (BIGINT, PK): identificador único da transação.
+   - `datetime_pk` (BIGINT, FK -> `gold.dim_datetime.datetime_pk`)
+   - `payment_pk` (BIGINT, FK -> `gold.dim_payment.payment_pk`)
+   - `merchant_pk` (BIGINT, FK -> `gold.dim_merchant.merchant_pk`)
+   - `merchant_location_pk` (BIGINT, FK -> `gold.dim_location.location_pk`): localização do merchant.
+   - `customer_location_pk` (BIGINT, FK -> `gold.dim_location.location_pk`): localização do cliente.
+   - `customer_id` (BIGINT): identificador do cliente.
+   - `transaction_status` (VARCHAR): valores exatos -> `'approved'`, `'declined'`, `'pending'`, `'refunded'`.
+   - `customer_status` (VARCHAR): valores exatos -> `'active'`, `'inactive'`, `'blocked'`.
+   - `amount` (NUMERIC(15,2)): valor da transação em reais (sempre > 0).
+
+2. Dimensão Tempo: `gold.dim_datetime` (grão horário em `America/Sao_Paulo`)
+   Colunas:
+   - `datetime_pk` (BIGINT, PK)
+   - `full_datetime` (TIMESTAMP): data e hora truncada na hora.
+   - `hour` (SMALLINT): 0 a 23.
+   - `day` (SMALLINT): 1 a 31.
+   - `month` (SMALLINT): 1 a 12.
+   - `year` (SMALLINT): ex. 2026.
+   - `day_of_the_week` (SMALLINT): padrão ISO (`1` = segunda-feira ... `5` = sexta-feira, `6` = sábado, `7` = domingo).
+   - `quarter` (SMALLINT): 1 a 4.
+   - `semester` (SMALLINT): 1 a 2.
+
+3. Dimensão Pagamento: `gold.dim_payment`
+   Colunas:
+   - `payment_pk` (BIGINT, PK)
+   - `payment_method_id` (BIGINT)
+   - `payment_method_name` (VARCHAR): ex. `'Pix'`, `'Visa Crédito'`, `'Mastercard Crédito'`, `'Elo Crédito'`, `'American Express Crédito'`, `'Visa Débito'`, `'Mastercard Débito'`, `'Elo Débito'`.
+   - `payment_method_type` (VARCHAR): valores exatos -> `'pix'`, `'credit_card'`, `'debit_card'`.
+   - `payment_method_brand` (VARCHAR, pode ser NULL para Pix): `'Visa'`, `'Mastercard'`, `'Elo'`, `'American Express'`.
+
+4. Dimensão Merchant: `gold.dim_merchant`
+   Colunas:
+   - `merchant_pk` (BIGINT, PK)
+   - `merchant_id` (BIGINT)
+   - `merchant_name` (VARCHAR)
+   - `merchant_category` (VARCHAR): valores exatos em minúsculo -> `'supermercado'`, `'alimentacao'`, `'farmacia'`, `'transporte'`, `'combustivel'`, `'eletronicos'`, `'vestuario'`, `'entretenimento'`, `'serviços'`.
+   - `merchant_status` (VARCHAR): valores exatos -> `'active'`, `'inactive'`.
+
+5. Dimensão Localização (Role-Playing Dimension): `gold.dim_location`
+   Colunas:
+   - `location_pk` (BIGINT, PK)
+   - `city` (VARCHAR): nomes próprios capitalizados (ex.: `'São Paulo'`). Atenção: devido ao `INITCAP` na Silver, preposições em cidades compostas ficam capitalizadas (ex.: `'Rio De Janeiro'`); ao filtrar por nome de cidade específico, prefira `ILIKE` ou `LOWER(city)`.
+   - `state` (VARCHAR): sigla UF com 2 letras maiúsculas (ex.: `'SP'`, `'RJ'`, `'MG'`).
+   - `region` (VARCHAR): valores exatos em minúsculo -> `'norte'`, `'nordeste'`, `'centro-oeste'`, `'sudeste'`, `'sul'`.
+
+=== REGRAS DE NEGÓCIO E RELACIONAMENTOS ===
+- `dim_location` possui dois papéis distintos:
+  - Para região/estado/cidade do cliente, faça JOIN em `f.customer_location_pk = cl.location_pk`.
+  - Para região/estado/cidade do merchant, faça JOIN em `f.merchant_location_pk = ml.location_pk`.
+  - Se a query usar ambos os papéis ao mesmo tempo, use sempre aliases distintos (`customer_loc` e `merchant_loc`).
+- Não existem `customer_name`, `customer_email`, nem acesso às camadas `silver`, `bronze` ou `pipeline`.
+- Convenções analíticas do projeto:
+  - Taxa de aprovação (%): `ROUND(100.0 * COUNT(*) FILTER (WHERE f.transaction_status = 'approved') / NULLIF(COUNT(*), 0), 2)`
+  - Taxa de refund (%): `ROUND(100.0 * COUNT(*) FILTER (WHERE f.transaction_status = 'refunded') / NULLIF(COUNT(*), 0), 2)`
+  - Por padrão, métricas gerais (`COUNT`, `SUM(amount)`, `AVG(amount)`) consideram todas as transações da fato, a menos que a pergunta peça explicitamente transações aprovadas.

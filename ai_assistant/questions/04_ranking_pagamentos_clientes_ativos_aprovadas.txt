@@ -1,0 +1,1 @@
+Considerando apenas clientes com status active e transações aprovadas, qual o ranking dos métodos de pagamento por valor total transacionado e qual a participação percentual de cada um no total?

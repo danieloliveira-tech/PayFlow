@@ -1,0 +1,1 @@
+Qual a quantidade de transações, o volume financeiro total e a taxa de aprovação por região do cliente? Ordene do maior para o menor volume financeiro.

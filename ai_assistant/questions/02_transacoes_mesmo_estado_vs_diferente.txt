@@ -1,0 +1,1 @@
+Compare a quantidade de transações, o volume financeiro total e o ticket médio quando o cliente e o merchant estão no mesmo estado versus quando estão em estados diferentes.

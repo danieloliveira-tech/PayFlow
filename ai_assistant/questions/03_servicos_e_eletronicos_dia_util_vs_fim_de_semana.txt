@@ -1,0 +1,1 @@
+Para as categorias serviços e eletronicos, compare a quantidade de transações, o volume total e o ticket médio entre dias úteis e finais de semana.
