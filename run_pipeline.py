@@ -17,6 +17,8 @@ GENERATOR_SCRIPT = PROJECT_ROOT / "generator" / "generate.py"
 INGESTION_SCRIPT = PROJECT_ROOT / "ingestion" / "ingestion.py"
 ANALYTICS_SCRIPT = PROJECT_ROOT / "analytics" / "run_analysis.py"
 AI_ANALYZER_SCRIPT = PROJECT_ROOT / "ai_assistant" / "quarantine_analyzer.py"
+AI_TEXT_TO_SQL_SCRIPT = PROJECT_ROOT / "ai_assistant" / "gold_text_to_sql.py"
+AI_QUESTIONS_DIR = PROJECT_ROOT / "ai_assistant" / "questions"
 
 # Mantém os nomes atuais dos seus arquivos.
 # 05 e 09 são scripts de carga, então rodam nas fases corretas do pipeline.
@@ -260,6 +262,59 @@ def run_ai_analysis():
         return False
 
 
+def run_gold_questions():
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    ai_password = os.getenv("POSTGRES_AI_PASSWORD", "").strip()
+
+    if not api_key or not ai_password:
+        print(
+            "\nPerguntas analíticas na Gold ignoradas "
+            "(verifique GEMINI_API_KEY e POSTGRES_AI_PASSWORD no .env)."
+        )
+        return
+
+    if not AI_TEXT_TO_SQL_SCRIPT.exists():
+        print(f"\nAVISO: Script Text-to-SQL não encontrado em {AI_TEXT_TO_SQL_SCRIPT}.")
+        return
+
+    question_files = (
+        list(AI_QUESTIONS_DIR.glob("*.txt")) if AI_QUESTIONS_DIR.exists() else []
+    )
+    if not question_files:
+        print(f"\nNenhuma pergunta .txt encontrada em {AI_QUESTIONS_DIR}.")
+        return
+
+    if not sys.stdin.isatty():
+        print("\nTerminal não interativo — perguntas analíticas ignoradas.")
+        return
+
+    try:
+        choice = input(
+            f"\nDeseja executar as {len(question_files)} perguntas analíticas "
+            "na camada Gold? [s/N]: "
+        ).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\nPerguntas analíticas canceladas.")
+        return
+
+    if choice not in ("s", "sim", "y", "yes"):
+        print("Perguntas analíticas ignoradas.")
+        return
+
+    print_step("Extra - Executando perguntas analíticas na camada Gold (Text-to-SQL)")
+    try:
+        run_command(
+            [sys.executable, str(AI_TEXT_TO_SQL_SCRIPT)],
+            cwd=PROJECT_ROOT,
+        )
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"AVISO: As perguntas analíticas falharam (código {exc.returncode}). "
+            "O restante do pipeline foi concluído normalmente.",
+            file=sys.stderr,
+        )
+
+
 def show_summary(ai_ran=False):
     with get_connection() as conn:
         with conn.cursor() as cursor:
@@ -297,6 +352,7 @@ def main():
         run_analytics()
         ai_ran = run_ai_analysis()
         show_summary(ai_ran=ai_ran)
+        run_gold_questions()
 
     except subprocess.CalledProcessError as exc:
         print(

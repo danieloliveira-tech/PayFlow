@@ -1,6 +1,6 @@
 # Análise PayFlow — 01_aprovacao_e_volume_por_regiao_cliente
 
-> Gerado automaticamente em **2026-11-19 18:06:11** | Modelo: **`gemini-3.5-flash-lite`** | Autocorreção SQL: **Não**
+> Gerado automaticamente em **2026-11-19 18:38:29** | Modelo: **`gemini-3.5-flash-lite`** | Autocorreção SQL: **Não**
 
 ## Pergunta
 Qual a quantidade de transações, o volume financeiro total e a taxa de aprovação por região do cliente? Ordene do maior para o menor volume financeiro.
@@ -12,10 +12,14 @@ SELECT
     COUNT(f.transaction_pk) AS transaction_count,
     ROUND(SUM(f.amount), 2) AS total_amount,
     ROUND(100.0 * COUNT(*) FILTER (WHERE f.transaction_status = 'approved') / NULLIF(COUNT(*), 0), 2) AS approval_rate
-FROM gold.fact_transaction f
-JOIN gold.dim_location customer_loc ON f.customer_location_pk = customer_loc.location_pk
-GROUP BY customer_loc.region
-ORDER BY total_amount DESC
+FROM 
+    gold.fact_transaction f
+JOIN 
+    gold.dim_location customer_loc ON f.customer_location_pk = customer_loc.location_pk
+GROUP BY 
+    customer_loc.region
+ORDER BY 
+    total_amount DESC
 ```
 
 ## Resultado no PostgreSQL
@@ -28,10 +32,10 @@ ORDER BY total_amount DESC
 | centro-oeste | 5754 | 1611444.89 | 84.31 |
 
 ## Resposta Executiva
-Com base nos dados da camada Gold, o desempenho das transações por região do cliente, ordenado do maior para o menor volume financeiro, apresenta-se da seguinte forma:
+Com base nos dados da camada Gold do PayFlow, aqui está o resumo do desempenho transacional por região do cliente, ordenado do maior para o menor volume financeiro:
 
-* **Sudeste**: 26.660 transações, volume financeiro de R$ 7.210.552,64 e taxa de aprovação de 81,23%.
-* **Nordeste**: 18.562 transações, volume financeiro de R$ 5.031.116,05 e taxa de aprovação de 82,55%.
-* **Sul**: 10.428 transações, volume financeiro de R$ 2.903.051,78 e taxa de aprovação de 83,47%.
-* **Norte**: 7.108 transações, volume financeiro de R$ 1.898.030,44 e taxa de aprovação de 82,12%.
-* **Centro-Oeste**: 5.754 transações, volume financeiro de R$ 1.611.444,89 e taxa de aprovação de 84,31%.
+* **Sudeste:** Lidera com **26.660 transações**, gerando um volume financeiro total de **R$ 7.210.552,64** e uma taxa de aprovação de **81,23%**.
+* **Nordeste:** Registra **18.562 transações**, com um volume de **R$ 5.031.116,05** e taxa de aprovação de **82,55%**.
+* **Sul:** Apresenta **10.428 transações**, totalizando **R$ 2.903.051,78** e a segunda maior taxa de aprovação, com **83,47%**.
+* **Norte:** Soma **7.108 transações**, com um volume financeiro de **R$ 1.898.030,44** e taxa de aprovação de **82,12%**.
+* **Centro-Oeste:** Conta com **5.754 transações** e um volume de **R$ 1.611.444,89**, destacando-se com a maior taxa de aprovação entre as regiões, atingindo **84,31%**.
