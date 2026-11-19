@@ -2,6 +2,8 @@ import argparse
 import os
 import re
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 
 import psycopg
@@ -16,6 +18,7 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 PROMPTS_DIR = BASE_DIR / "prompts"
 QUESTIONS_DIR = BASE_DIR / "questions"
+ANSWERS_DIR = BASE_DIR / "outputs" / "answers"
 PROJECT_ROOT = BASE_DIR.parent
 
 FORBIDDEN_SQL_PATTERN = re.compile(
@@ -176,6 +179,114 @@ def print_result_preview(result):
         print("  ... (resultado limitado às primeiras 50 linhas)")
 
 
+def run_sql_with_retry(conn, sql_system_prompt, question_text):
+    user_prompt = f"Pergunta analítica:\n{question_text}"
+    llm_response = generate_text(sql_system_prompt, user_prompt)
+    kind, content = clean_llm_sql(llm_response["text"])
+
+    if kind == "IMPOSSIVEL":
+        return {"status": "impossible", "reason": content, "retried": False}
+
+    try:
+        safe_sql = validate_safe_sql(content)
+        result = execute_readonly_sql(conn, safe_sql)
+        return {
+            "status": "ok",
+            "sql": safe_sql,
+            "result": result,
+            "retried": False,
+        }
+    except (ValueError, psycopg.Error) as first_error:
+        print(
+            f"\nSQL inicial falhou ({str(first_error).splitlines()[0]}). "
+            "Solicitando 1 tentativa de autocorreção ao Gemini..."
+        )
+        retry_prompt = (
+            f"Pergunta analítica original:\n{question_text}\n\n"
+            f"Query SQL anterior que falhou:\n{content}\n\n"
+            f"Erro retornado:\n{first_error}\n\n"
+            "Corrija a query SQL obedecendo estritamente às regras e ao esquema da camada gold."
+        )
+        retry_response = generate_text(sql_system_prompt, retry_prompt)
+        retry_kind, retry_content = clean_llm_sql(retry_response["text"])
+
+        if retry_kind == "IMPOSSIVEL":
+            return {"status": "impossible", "reason": retry_content, "retried": True}
+
+        safe_sql = validate_safe_sql(retry_content)
+        result = execute_readonly_sql(conn, safe_sql)
+        return {
+            "status": "ok",
+            "sql": safe_sql,
+            "result": result,
+            "retried": True,
+        }
+
+
+def format_result_markdown(result):
+    columns = result["columns"]
+    rows = result["rows"]
+
+    if not columns:
+        return "*(Nenhum dado retornado)*"
+
+    if not rows:
+        return "*(0 linhas retornadas)*"
+
+    header = "| " + " | ".join(columns) + " |"
+    separator = "| " + " | ".join("---" for _ in columns) + " |"
+    body = []
+
+    for row in rows:
+        cells = [
+            "NULL" if val is None else str(val).replace("|", "\\|")
+            for val in row
+        ]
+        body.append("| " + " | ".join(cells) + " |")
+
+    table = "\n".join([header, separator] + body)
+    if result["truncated"]:
+        table += "\n\n*(Resultado limitado às primeiras 50 linhas.)*"
+    return table
+
+
+def generate_final_answer(answer_system_prompt, question_text, safe_sql, result_md):
+    user_prompt = (
+        f"Pergunta analítica original:\n{question_text}\n\n"
+        f"Query SQL executada na camada Gold:\n{safe_sql}\n\n"
+        f"Dados retornados pelo PostgreSQL:\n{result_md}"
+    )
+    return generate_text(answer_system_prompt, user_prompt)
+
+
+def save_answer_markdown(
+    item,
+    sql_text,
+    result_md,
+    answer_text,
+    model_name,
+    retried,
+):
+    ANSWERS_DIR.mkdir(parents=True, exist_ok=True)
+    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    retry_label = "Sim" if retried else "Não"
+
+    content = (
+        f"# Análise PayFlow — {item['stem']}\n\n"
+        f"> Gerado automaticamente em **{generated_at}** | "
+        f"Modelo: **`{model_name}`** | Autocorreção SQL: **{retry_label}**\n\n"
+        f"## Pergunta\n{item['question']}\n\n"
+        f"## SQL Gerado (`gold` / usuário `payflow_ai_reader`)\n"
+        f"```sql\n{sql_text}\n```\n\n"
+        f"## Resultado no PostgreSQL\n{result_md}\n\n"
+        f"## Resposta Executiva\n{answer_text.strip()}\n"
+    )
+
+    output_path = ANSWERS_DIR / f"{item['stem']}.md"
+    output_path.write_text(content, encoding="utf-8")
+    return output_path
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Assistente Text-to-SQL na camada Gold (PayFlow)."
@@ -194,12 +305,13 @@ def main():
 
     try:
         questions = load_questions(args.selected_file)
-        system_prompt = build_sql_system_prompt()
+        sql_system_prompt = build_sql_system_prompt()
+        answer_system_prompt = load_prompt("sql_answer_system.txt").strip()
 
         if args.dry_run:
             print("=== DRY RUN: TEXT-TO-SQL (CAMADA GOLD) ===\n")
             print("--- SYSTEM PROMPT (primeiras 12 linhas) ---")
-            for line in system_prompt.splitlines()[:12]:
+            for line in sql_system_prompt.splitlines()[:12]:
                 print(line)
             print("...\n")
             print(f"Perguntas encontradas ({len(questions)}):")
@@ -207,30 +319,77 @@ def main():
                 print(f"- [{item['filename']}] {item['question']}")
             return
 
+        success_count = 0
+        error_count = 0
+
         with get_ai_connection() as conn:
-            for item in questions:
+            for index, item in enumerate(questions):
                 print(f"\n{'=' * 70}")
                 print(f"Arquivo : {item['filename']}")
                 print(f"Pergunta: {item['question']}")
                 print(f"{'=' * 70}")
 
-                user_prompt = f"Pergunta analítica:\n{item['question']}"
-                llm_response = generate_text(system_prompt, user_prompt)
-                kind, content = clean_llm_sql(llm_response["text"])
+                try:
+                    sql_run = run_sql_with_retry(
+                        conn, sql_system_prompt, item["question"]
+                    )
 
-                if kind == "IMPOSSIVEL":
-                    print(f"Consulta recusada pelo modelo: {content}")
-                    continue
+                    if sql_run["status"] == "impossible":
+                        print(f"\nConsulta recusada: {sql_run['reason']}")
+                        output_path = save_answer_markdown(
+                            item=item,
+                            sql_text="-- Consulta não executada (fora do escopo da camada Gold)",
+                            result_md="*(Não aplicável)*",
+                            answer_text=sql_run["reason"],
+                            model_name=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                            retried=sql_run["retried"],
+                        )
+                        print(f"Registro salvo em: {output_path}")
+                    else:
+                        safe_sql = sql_run["sql"]
+                        query_result = sql_run["result"]
+                        result_md = format_result_markdown(query_result)
 
-                safe_sql = validate_safe_sql(content)
-                print("\nSQL gerado:")
-                print(safe_sql)
+                        print("\nSQL gerado:")
+                        print(safe_sql)
+                        print("\nResultado no PostgreSQL:")
+                        print_result_preview(query_result)
 
-                query_result = execute_readonly_sql(conn, safe_sql)
-                print("\nResultado no PostgreSQL (payflow_ai_reader):")
-                print_result_preview(query_result)
+                        answer = generate_final_answer(
+                            answer_system_prompt,
+                            item["question"],
+                            safe_sql,
+                            result_md,
+                        )
 
-        print("\nEtapa 3 concluída (Etapa 4 adicionará autocorreção, resposta em pt-BR e arquivos .md).")
+                        print("\nResposta Executiva:")
+                        print(answer["text"])
+
+                        output_path = save_answer_markdown(
+                            item=item,
+                            sql_text=safe_sql,
+                            result_md=result_md,
+                            answer_text=answer["text"],
+                            model_name=answer["model"],
+                            retried=sql_run["retried"],
+                        )
+                        print(f"\nResposta salva em: {output_path}")
+
+                    success_count += 1
+
+                except Exception as exc:
+                    error_count += 1
+                    print(f"\nERRO em {item['filename']}: {exc}", file=sys.stderr)
+
+                if index < len(questions) - 1:
+                    time.sleep(2)
+
+        print(
+            f"\nExecução concluída: {success_count} resposta(s) gerada(s), "
+            f"{error_count} falha(s)."
+        )
+        if success_count == 0 and error_count > 0:
+            sys.exit(1)
 
     except Exception as exc:
         print(f"ERRO: {exc}", file=sys.stderr)
