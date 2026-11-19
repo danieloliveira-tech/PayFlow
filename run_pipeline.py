@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import psycopg
+from psycopg import sql as pg_sql
 from dotenv import load_dotenv
 
 
@@ -27,6 +28,7 @@ STRUCTURE_SQL_FILES = [
     "06_insert_region_table.sql",
     "07_create_gold_tables.sql",
     "08_create_gold_index.sql",
+    "10_create_ai_readonly_role.sql",
 ]
 
 SILVER_LOAD_SQL = "05_CTE_insert_silver_tables.sql"
@@ -99,12 +101,66 @@ def execute_sql_file(filename):
             cursor.execute(sql)
 
 
+def setup_ai_readonly_user():
+    ai_user = os.getenv("POSTGRES_AI_USER", "payflow_ai_reader").strip() or "payflow_ai_reader"
+    ai_password = os.getenv("POSTGRES_AI_PASSWORD", "").strip()
+    admin_user = os.getenv("POSTGRES_USER", "postgres").strip()
+
+    if not ai_password:
+        print(
+            "POSTGRES_AI_PASSWORD não configurada no .env. "
+            "Provisionamento do usuário read-only de IA ignorado."
+        )
+        return
+
+    if ai_user == admin_user:
+        raise ValueError(
+            "POSTGRES_AI_USER não pode ser igual ao usuário administrador POSTGRES_USER."
+        )
+
+    with get_connection(autocommit=True) as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname = %s;",
+                (ai_user,),
+            )
+            exists = cursor.fetchone() is not None
+
+            if not exists:
+                cursor.execute(
+                    pg_sql.SQL(
+                        "CREATE ROLE {} WITH LOGIN PASSWORD {} IN ROLE gold_readonly;"
+                    ).format(
+                        pg_sql.Identifier(ai_user),
+                        pg_sql.Literal(ai_password),
+                    )
+                )
+                print(f"Usuário read-only '{ai_user}' criado com sucesso.")
+            else:
+                cursor.execute(
+                    pg_sql.SQL(
+                        "ALTER ROLE {} WITH LOGIN PASSWORD {};"
+                    ).format(
+                        pg_sql.Identifier(ai_user),
+                        pg_sql.Literal(ai_password),
+                    )
+                )
+                cursor.execute(
+                    pg_sql.SQL("GRANT gold_readonly TO {};").format(
+                        pg_sql.Identifier(ai_user)
+                    )
+                )
+                print(f"Usuário read-only '{ai_user}' atualizado com sucesso.")
+
+
+
 def initialize_database():
     print_step("2/8 - Criando estrutura do banco")
 
     for filename in STRUCTURE_SQL_FILES:
         execute_sql_file(filename)
 
+    setup_ai_readonly_user()
     print("Estrutura do banco pronta.")
 
 
