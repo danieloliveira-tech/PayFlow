@@ -32,5 +32,5 @@ SELECT
     transaction_status,
     customer_id
 FROM ranked
-WHERE rn <= 2
+WHERE rn = 1
 ORDER BY rejection_reason, rn;

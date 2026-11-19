@@ -15,6 +15,7 @@ DATA_INCOMING_DIR = PROJECT_ROOT / "data" / "incoming"
 GENERATOR_SCRIPT = PROJECT_ROOT / "generator" / "generate.py"
 INGESTION_SCRIPT = PROJECT_ROOT / "ingestion" / "ingestion.py"
 ANALYTICS_SCRIPT = PROJECT_ROOT / "analytics" / "run_analysis.py"
+AI_ANALYZER_SCRIPT = PROJECT_ROOT / "ai_assistant" / "quarantine_analyzer.py"
 
 # Mantém os nomes atuais dos seus arquivos.
 # 05 e 09 são scripts de carga, então rodam nas fases corretas do pipeline.
@@ -56,7 +57,7 @@ def run_command(command, *, cwd=PROJECT_ROOT):
 
 
 def start_postgres():
-    print_step("1/7 - Iniciando PostgreSQL com Docker")
+    print_step("1/8 - Iniciando PostgreSQL com Docker")
     run_command(["docker", "compose", "up", "-d"])
 
 
@@ -99,7 +100,7 @@ def execute_sql_file(filename):
 
 
 def initialize_database():
-    print_step("2/7 - Criando estrutura do banco")
+    print_step("2/8 - Criando estrutura do banco")
 
     for filename in STRUCTURE_SQL_FILES:
         execute_sql_file(filename)
@@ -108,7 +109,7 @@ def initialize_database():
 
 
 def generate_data():
-    print_step("3/7 - Gerando dados sintéticos")
+    print_step("3/8 - Gerando dados sintéticos")
 
     DATA_INCOMING_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -131,7 +132,7 @@ def generate_data():
 
 
 def run_ingestion():
-    print_step("4/7 - Ingestão incremental: JSONL -> Bronze")
+    print_step("4/8 - Ingestão incremental: JSONL -> Bronze")
 
     if not INGESTION_SCRIPT.exists():
         raise FileNotFoundError(
@@ -147,17 +148,17 @@ def run_ingestion():
 
 
 def load_silver():
-    print_step("5/7 - Transformação incremental: Bronze -> Silver")
+    print_step("5/8 - Transformação incremental: Bronze -> Silver")
     execute_sql_file(SILVER_LOAD_SQL)
 
 
 def load_gold():
-    print_step("6/7 - Transformação incremental: Silver -> Gold")
+    print_step("6/8 - Transformação incremental: Silver -> Gold")
     execute_sql_file(GOLD_LOAD_SQL)
 
 
 def run_analytics():
-    print_step("7/7 - Executando análises da Gold")
+    print_step("7/8 - Executando análises da Gold")
 
     if not ANALYTICS_SCRIPT.exists():
         raise FileNotFoundError(
@@ -170,7 +171,40 @@ def run_analytics():
     )
 
 
-def show_summary():
+def run_ai_analysis():
+    print_step("8/8 - Analisando qualidade dos dados com IA")
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        print(
+            "GEMINI_API_KEY não configurada no .env. "
+            "Etapa de análise com IA ignorada."
+        )
+        return False
+
+    if not AI_ANALYZER_SCRIPT.exists():
+        print(
+            f"AVISO: Script de IA não encontrado em {AI_ANALYZER_SCRIPT}. "
+            "Etapa ignorada."
+        )
+        return False
+
+    try:
+        run_command(
+            [sys.executable, str(AI_ANALYZER_SCRIPT)],
+            cwd=PROJECT_ROOT,
+        )
+        return True
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"AVISO: A análise com IA falhou (código {exc.returncode}). "
+            "O restante do pipeline foi concluído normalmente.",
+            file=sys.stderr,
+        )
+        return False
+
+
+def show_summary(ai_ran=False):
     with get_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute("SELECT COUNT(*) FROM bronze.transactions_raw;")
@@ -191,6 +225,8 @@ def show_summary():
     print(f"Silver - rejeitadas         : {rejected_count}")
     print(f"Gold   - fatos              : {gold_count}")
     print("\nGráficos gerados em analytics/outputs/")
+    if ai_ran:
+        print("Relatório da quarentena gerado em ai_assistant/outputs/quarantine_report.md")
 
 
 def main():
@@ -203,7 +239,8 @@ def main():
         load_silver()
         load_gold()
         run_analytics()
-        show_summary()
+        ai_ran = run_ai_analysis()
+        show_summary(ai_ran=ai_ran)
 
     except subprocess.CalledProcessError as exc:
         print(

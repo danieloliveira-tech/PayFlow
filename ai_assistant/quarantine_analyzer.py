@@ -1,5 +1,6 @@
 import argparse
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -177,7 +178,7 @@ def build_dossier(funnel, rejections, rej_examples, silent, temporal):
         lines.append("- Nenhuma transação rejeitada encontrada.")
 
     lines.append("")
-    lines.append("Exemplos reais coletados na Bronze (até 2 por motivo):")
+    lines.append("Exemplos reais coletados na Bronze (1 por motivo):")
     if rej_examples:
         for ex in rej_examples:
             tid = "NULL" if ex["transaction_id"] is None else ex["transaction_id"]
@@ -264,19 +265,23 @@ def main():
     )
     args = parser.parse_args()
 
-    dossier = collect_dossier()
+    try:
+        dossier = collect_dossier()
 
-    if args.dry_run:
-        print("=== DRY RUN: DOSSIÊ QUE SERÁ ENVIADO AO GEMINI ===\n")
-        print(dossier)
-        return
+        if args.dry_run:
+            print("=== DRY RUN: DOSSIÊ QUE SERÁ ENVIADO AO GEMINI ===\n")
+            print(dossier)
+            return
+        
+        print("Enviando dossiê para o Gemini...")
+        system_prompt = load_prompt("quarantine_system.txt")
+        result = generate_text(system_prompt, dossier)
+        output_path = save_report(result["text"], result["model"])
+        print(f"Relatório gerado com sucesso em: {output_path}")
 
-    print("Enviando dossiê para o Gemini...")
-    system_prompt = load_prompt("quarantine_system.txt")
-    result = generate_text(system_prompt, dossier)
-    output_path = save_report(result["text"], result["model"])
-    print(f"Relatório gerado com sucesso em: {output_path}")
-
+    except Exception as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
